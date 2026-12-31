@@ -1,0 +1,10 @@
+{
+  "id": "better-appearance-settings",
+  "name": "Better Appearance Settings",
+  "version": "0.2.2",
+  "minAppVersion": "1.8.0",
+  "description": "Set the type and color of the app's interface, one element at a time: font, width, weight, size, case, letter spacing, and row height.",
+  "author": "Jim Parrillo",
+  "authorUrl": "https://github.com/jimparrillo",
+  "isDesktopOnly": false
+}
