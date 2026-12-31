@@ -18,6 +18,9 @@ export default class BetterAppearancePlugin extends Plugin {
   store!: Store;
   fonts!: FontBook;
   private faces = new Map<Document, Map<string, FontFace>>();
+  private tab!: BetterAppearanceSettingTab;
+  /** The profiles as the settings page last showed them. */
+  private listed = "";
   private ribbonEl: HTMLElement | null = null;
   /** The profiles as they were when the settings file was last read or written. */
   private seen!: Profiles;
@@ -37,6 +40,7 @@ export default class BetterAppearancePlugin extends Plugin {
       this.apply();
       this.saveSoon();
       this.views((v) => v.update());
+      this.refreshTab();
     };
 
     this.registerView(VIEW_TYPE, (leaf) => new EditorView(leaf, this));
@@ -46,7 +50,9 @@ export default class BetterAppearancePlugin extends Plugin {
     this.addCommand({ id: "toggle-original", name: "Show or hide the original theme", callback: () => this.setPaused(!this.store.data.paused) });
     this.addCommand({ id: "switch-profile", name: "Switch profile", callback: () => new ProfileSwitcher(this.app, this).open() });
     this.addCommand({ id: "export-snippet", name: "Export as CSS snippet", callback: () => void this.exportSnippet() });
-    this.addSettingTab(new BetterAppearanceSettingTab(this.app, this));
+    this.tab = new BetterAppearanceSettingTab(this.app, this);
+    this.addSettingTab(this.tab);
+    this.listed = this.profileState();
 
     this.registerEvent(this.app.workspace.on("css-change", () => this.refreshTheme()));
     this.registerEvent(this.app.workspace.on("window-open", () => this.apply()));
@@ -100,6 +106,18 @@ export default class BetterAppearancePlugin extends Plugin {
   deleteProfile(id: string): void {
     this.store.deleteProfile(id);
     this.remember();
+  }
+
+  private profileState(): string {
+    return JSON.stringify([this.store.data.profile, this.store.profileList()]);
+  }
+
+  /** The settings page names profiles, so it follows changes to them. Other changes leave it alone, since this runs during drags. */
+  private refreshTab(): void {
+    const now = this.profileState();
+    if (now === this.listed) return;
+    this.listed = now;
+    this.tab.refresh();
   }
 
   /** Adds or removes the ribbon icon to match the setting. */
@@ -265,6 +283,7 @@ export default class BetterAppearancePlugin extends Plugin {
     if (this.unloaded) return;
     this.apply();
     this.views((v) => v.update());
+    this.refreshTab();
   }
 
   private fontsInUse(): Family[] {
@@ -296,6 +315,7 @@ export default class BetterAppearancePlugin extends Plugin {
     this.fonts.learn(this.store.data.fonts);
     this.drawRibbon();
     this.refreshTheme();
+    this.refreshTab();
     const { catalog } = this.store.data;
     // Another device can save settings from before the list existed, or bring a newer list.
     if (Platform.isMobile ? catalog && JSON.stringify(catalog) !== before : !catalog) await this.loadFonts();
@@ -339,64 +359,89 @@ class BetterAppearanceSettingTab extends PluginSettingTab {
     super(app, plugin);
   }
 
+  /** Shows a profile chosen or changed elsewhere, and keeps settings search current. */
+  refresh(): void {
+    // Obsidian 1.13 and later draw the page from getSettingDefinitions(). Earlier versions use display().
+    const { update } = this as { update?: () => void };
+    if (update) update.call(this);
+    else if (this.containerEl.isConnected && this.containerEl.childElementCount) this.display();
+  }
+
+  getSettingDefinitions(): { name: string; desc: string; render: (setting: Setting) => void }[] {
+    return this.rows().map(({ name, desc, control }) => ({ name, desc, render: (setting) => void control(setting) }));
+  }
+
   display(): void {
-    const { containerEl, plugin } = this;
+    this.containerEl.empty();
+    for (const { name, desc, control } of this.rows()) control(new Setting(this.containerEl).setName(name).setDesc(desc));
+  }
+
+  private rows(): { name: string; desc: string; control: (setting: Setting) => Setting }[] {
+    const { plugin } = this;
     const { store } = plugin;
-    containerEl.empty();
-    new Setting(containerEl)
-      .setName("Interface type editor")
-      .setDesc("Edit the type and color of each part of the app, with a live example.")
-      .addButton((b) => b.setButtonText("Open editor").setCta().onClick(() => void plugin.open(false)));
-    new Setting(containerEl)
-      .setName("Show icon in the left sidebar")
-      .setDesc("You can still open the editor from the command palette or from here.")
-      .addToggle((t) =>
-        t.setValue(store.data.ribbon).onChange((v) => {
-          store.data.ribbon = v;
-          plugin.drawRibbon();
-          store.onChange();
-        })
-      );
-    new Setting(containerEl)
-      .setName("Profile on this device")
-      .setDesc("Profiles sync. Each device remembers its own choice.")
-      .addDropdown((d) => {
-        for (const { id, name } of store.profileList()) d.addOption(id, name);
-        d.setValue(store.data.profile).onChange((id) => {
-          plugin.useProfile(id);
-          this.display();
-        });
-      });
-    new Setting(containerEl)
-      .setName("Show the original theme")
-      .setDesc("Pauses your changes without losing them.")
-      .addToggle((t) => t.setValue(store.data.paused).onChange((v) => plugin.setPaused(v)));
-    new Setting(containerEl)
-      .setName("Allow imitation bold and italic")
-      .setDesc("When a font you choose lacks a true bold or italic, let the app thicken or slant the regular one.")
-      .addToggle((t) =>
-        t.setValue(store.data.allowSynthetic).onChange((v) => {
-          store.data.allowSynthetic = v;
-          store.onChange();
-        })
-      );
-    new Setting(containerEl)
-      .setName("Export as CSS snippet")
-      .setDesc("Keeps your look without this plugin. The fonts must be installed wherever you use it.")
-      .addButton((b) => b.setButtonText("Export").onClick(() => void plugin.exportSnippet()));
-    new Setting(containerEl)
-      .setName(`Reset every element in ${store.profileName}`)
-      .setDesc(`Returns to the theme. Saved palettes stay, and undo in the editor brings your changes back.`)
-      .addButton((b) => {
-        b.setButtonText("Reset").onClick(() => {
-          store.resetAll();
-          new Notice(`Every element in ${store.profileName} matches the theme again.`);
-        });
-        b.buttonEl.addClass("mod-warning");
-      });
+    return [
+      {
+        name: "Interface type editor",
+        desc: "Edit the type and color of each part of the app, with a live example.",
+        control: (s) => s.addButton((b) => b.setButtonText("Open editor").setCta().onClick(() => void plugin.open(false))),
+      },
+      {
+        name: "Show icon in the left sidebar",
+        desc: "You can still open the editor from the command palette or from here.",
+        control: (s) =>
+          s.addToggle((t) =>
+            t.setValue(store.data.ribbon).onChange((v) => {
+              store.data.ribbon = v;
+              plugin.drawRibbon();
+              store.onChange();
+            })
+          ),
+      },
+      {
+        name: "Profile on this device",
+        desc: "Profiles sync. Each device remembers its own choice.",
+        control: (s) =>
+          s.addDropdown((d) => {
+            for (const { id, name } of store.profileList()) d.addOption(id, name);
+            d.setValue(store.data.profile).onChange((id) => plugin.useProfile(id));
+          }),
+      },
+      {
+        name: "Show the original theme",
+        desc: "Pauses your changes without losing them.",
+        control: (s) => s.addToggle((t) => t.setValue(store.data.paused).onChange((v) => plugin.setPaused(v))),
+      },
+      {
+        name: "Allow imitation bold and italic",
+        desc: "When a font you choose lacks a true bold or italic, let the app thicken or slant the regular one.",
+        control: (s) =>
+          s.addToggle((t) =>
+            t.setValue(store.data.allowSynthetic).onChange((v) => {
+              store.data.allowSynthetic = v;
+              store.onChange();
+            })
+          ),
+      },
+      {
+        name: "Export as CSS snippet",
+        desc: "Keeps your look without this plugin. The fonts must be installed wherever you use it.",
+        control: (s) => s.addButton((b) => b.setButtonText("Export").onClick(() => void plugin.exportSnippet())),
+      },
+      {
+        name: `Reset every element in ${store.profileName}`,
+        desc: "Returns to the theme. Saved palettes stay, and undo in the editor brings your changes back.",
+        control: (s) =>
+          s.addButton((b) => {
+            b.setButtonText("Reset").onClick(() => {
+              store.resetAll();
+              new Notice(`Every element in ${store.profileName} matches the theme again.`);
+            });
+            b.buttonEl.addClass("mod-warning");
+          }),
+      },
+    ];
   }
 }
-
 
 class ProfileSwitcher extends FuzzySuggestModal<{ id: string; name: string }> {
   constructor(app: App, private plugin: BetterAppearancePlugin) {
