@@ -1,6 +1,6 @@
 {
   "name": "better-appearance-settings",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Obsidian plugin: live, per-element editor for the typography of the app interface",
   "main": "main.js",
   "type": "module",
